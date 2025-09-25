@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ContractorBot – Tout-en-un</title>
+  <style>
+    body { font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background:#f1f5f9; margin:0; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script type="text/babel" data-presets="env,react">
+    const ContractorAvatar = ({ size = 56 }) => (
+      <svg width={size} height={size} viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" className="shrink-0">
+        <circle cx="64" cy="64" r="64" fill="#F1F5F9" />
+        <path d="M32 98c0-14.912 13.431-27 32-27s32 12.088 32 27v6H32v-6z" fill="#CBD5E1"/>
+        <circle cx="64" cy="60" r="22" fill="#FFE4B5" stroke="#E2B887" />
+        <path d="M42 64c4 6 12 10 22 10s18-4 22-10" stroke="#E2B887" strokeWidth="2"/>
+        <path d="M38 58h52l-4-20c-1-5-6-9-11-9H53c-5 0-10 4-11 9l-4 20z" fill="#FBBF24" stroke="#B45309"/>
+        <path d="M37 58h54" stroke="#B45309" />
+        <rect x="48" y="92" width="32" height="12" rx="6" fill="#0EA5E9"/>
+      </svg>
+    );
+
+    const BASE_PRICES = {
+      roofing: { label: { fr: "Toiture (bardeau) / pi²", en: "Roofing (shingle) / sq.ft" }, unit: "pi²", low: 3.2, mid: 4.1, high: 5.2, minJob: 850 },
+      reno:    { label: { fr: "Rénovation générale / h",   en: "General renovation / hr" },     unit: "heure", low: 55, mid: 68, high: 85, minJob: 300 },
+      flooring:{ label: { fr: "Plancher flottant / pi²",    en: "Laminate flooring / sq.ft" },   unit: "pi²",   low: 2.0, mid: 2.8, high: 3.6, minJob: 450 },
+      framing: { label: { fr: "Charpente (ossature) / pi²", en: "Framing / sq.ft" },             unit: "pi²",   low: 6.5, mid: 8.0, high: 10.0, minJob: 1200 },
+    };
+
+    const REGION_MULTIPLIER = {
+      Cowansville: 1.0,
+      Granby: 1.03,
+      Sherbrooke: 1.04,
+      Montréal: 1.12,
+      Laval: 1.1,
+      "Québec": 1.08,
+      Autre: 1.05,
+    };
+
+    const COMPLEXITY = { simple: 1.0, standard: 1.12, complexe: 1.28 };
+    const currency = (n) => n.toLocaleString(undefined, { style: "currency", currency: "CAD", maximumFractionDigits: 0 });
+
+    const quickRepliesFR = [
+      { k: "roofing", t: "Soumission toiture" },
+      { k: "reno", t: "Rénovation cuisine" },
+      { k: "flooring", t: "Plancher 800 pi²" },
+      { k: "framing", t: "Charpente garage" },
+    ];
+    const quickRepliesEN = [
+      { k: "roofing", t: "Roofing quote" },
+      { k: "reno", t: "Kitchen reno" },
+      { k: "flooring", t: "Flooring 800 sq.ft" },
+      { k: "framing", t: "Garage framing" },
+    ];
+
+    function ContractorBot({ mode = "full" }) {
+      const [lang, setLang] = React.useState("fr");
+      const [messages, setMessages] = React.useState([{
+        from: "bot",
+        text: "Salut! 👋 Je suis l’assistant de soumission. Dis-moi ton projet (ex.: toiture 1200 pi² à Cowansville) et je te sors une estimation immédiate.",
+        ts: Date.now(),
+      }]);
+      const [input, setInput] = React.useState("");
+      const [draft, setDraft] = React.useState({
+        service: "roofing",
+        area: 1000,
+        hours: 16,
+        quality: "mid",
+        region: "Cowansville",
+        complexity: "standard",
+        notes: "",
+      });
+      const [lead, setLead] = React.useState({ name: "", phone: "", email: "", address: "", photos: "" });
+      const [quote, setQuote] = React.useState(null);
+      const chatEndRef = React.useRef(null);
+
+      const t = React.useMemo(() => ({
+        fr: {
+          title: "Assistant soumission – Construction",
+          placeholder: "Écris ton projet…",
+          estTitle: "Calculateur d’estimation",
+          service: "Service",
+          area: "Surface (pi²)",
+          hours: "Heures estimées",
+          quality: "Qualité / gamme",
+          region: "Région",
+          complexity: "Complexité",
+          notes: "Notes (ex.: pente forte, dépose, accessibilité)",
+          calc: "Calculer",
+          leadTitle: "Coordonnées (pour recevoir le devis)",
+          name: "Nom complet",
+          phone: "Téléphone",
+          email: "Email",
+          address: "Adresse du chantier",
+          photos: "Lien vers photos (Drive/Dropbox)",
+          saveLead: "Envoyer le devis par email",
+          print: "Imprimer / sauver en PDF",
+          quick: quickRepliesFR,
+        },
+        en: {
+          title: "Construction – Quote Assistant",
+          placeholder: "Describe your project…",
+          estTitle: "Estimate Calculator",
+          service: "Service",
+          area: "Area (sq.ft)",
+          hours: "Estimated hours",
+          quality: "Material grade",
+          region: "Region",
+          complexity: "Complexity",
+          notes: "Notes (pitch, tear-off, access)",
+          calc: "Estimate",
+          leadTitle: "Contact info (to receive quote)",
+          name: "Full name",
+          phone: "Phone",
+          email: "Email",
+          address: "Job address",
+          photos: "Photos link (Drive/Dropbox)",
+          saveLead: "Send quote by email",
+          print: "Print / Save as PDF",
+          quick: quickRepliesEN,
+        },
+      })[lang], [lang]);
+
+      React.useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+      const computeQuote = (d) => {
+        const svc = BASE_PRICES[d.service];
+        const regionMul = REGION_MULTIPLIER[d.region] || 1.05;
+        const complexityMul = COMPLEXITY[d.complexity] || 1.12;
+        const qualityMul = d.quality === "low" ? 0.9 : d.quality === "high" ? 1.2 : 1.0;
+        let base = 0;
+        if (d.service === "reno") base = d.hours * svc[d.quality];
+        else base = (d.area || 0) * (svc[d.quality] || svc.mid);
+        const subtotal = Math.max(base * regionMul * complexityMul * qualityMul, svc.minJob);
+        const tps = subtotal * 0.05;
+        const tvq = subtotal * 0.09975;
+        const total = subtotal + tps + tvq;
+        return { subtotal, tps, tvq, total };
+      };
+
+      const pushUser = (text) => setMessages((m) => [...m, { from: "user", text, ts: Date.now() }]);
+      const pushBot = (text) => setMessages((m) => [...m, { from: "bot", text, ts: Date.now() }]);
+
+      const parseIntent = (text) => {
+        const msg = text.toLowerCase();
+        if (msg.includes("toiture") || msg.includes("roof")) return "roofing";
+        if (msg.includes("plancher") || msg.includes("floor")) return "flooring";
+        if (msg.includes("charpente") || msg.includes("framing")) return "framing";
+        if (msg.includes("réno") || msg.includes("reno") || msg.includes("rénovation")) return "reno";
+        return null;
+      };
+
+      const handleCalc = () => {
+        const q = computeQuote(draft);
+        setQuote(q);
+        const label = BASE_PRICES[draft.service].label[lang];
+        const summary = `${label}: ${draft.service === "reno" ? draft.hours + " h" : draft.area + " pi²"} | ${draft.quality} | ${draft.region} | ${draft.complexity}`;
+        pushBot(
+          lang === "fr"
+            ? `Estimation sommaire pour « ${summary} » → Sous-total: ${currency(q.subtotal)} | Total taxes: ${currency(q.tps + q.tvq)} | Total: ${currency(q.total)}\n\nNote: estimation indicative, à valider en visite.`
+            : `Quick estimate for “${summary}” → Subtotal: ${currency(q.subtotal)} | Taxes: ${currency(q.tps + q.tvq)} | Total: ${currency(q.total)}\n\nNote: indicative estimate, site visit required.`,
+        );
+      };
+
+      const onSend = () => {
+        const text = input.trim();
+        if (!text) return;
+        pushUser(text);
+        setInput("");
+        const intent = parseIntent(text) || draft.service;
+        const numMatch = text.match(/(\d{2,5})/);
+        const regionMatch = Object.keys(REGION_MULTIPLIER).find((r) => text.toLowerCase().includes(r.toLowerCase()));
+        const next = { ...draft };
+        next.service = intent;
+        if (intent === "reno" && numMatch) next.hours = parseInt(numMatch[1], 10);
+        if (intent !== "reno" && numMatch) next.area = parseInt(numMatch[1], 10);
+        if (regionMatch) next.region = regionMatch;
+        setDraft(next);
+        pushBot(lang === "fr"
+          ? `Parfait. Je prépare une estimation pour « ${intent} ». Peux-tu confirmer la surface/heures et la région?`
+          : `Great. Preparing an estimate for “${intent}”. Can you confirm area/hours and region?`
+        );
+      };
+
+      const printQuote = () => {
+        const printEl = document.getElementById("printable-quote");
+        if (!printEl) return;
+        const w = window.open("", "_blank", "width=900,height=1200");
+        w.document.write(`<!doctype html><html><head><title>Devis</title><style>body{font-family:Inter,system-ui,Arial;padding:24px} .h1{font-size:22px;font-weight:700} .row{display:flex;gap:16px;margin:6px 0} .col{flex:1} .muted{color:#475569} .box{border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-top:12px} .tot{font-size:18px;font-weight:700} .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#f1f5f9;margin-right:8px}</style></head><body>`);
+        w.document.write(printEl.innerHTML);
+        w.document.write(`</body></html>`);
+        w.document.close();
+        w.focus();
+        w.print();
+      };
+
+      return (
+        <div className={`min-h-screen ${mode === "widget" ? "p-2" : "p-6"} bg-slate-50 text-slate-800`}> 
+          <div className={`mx-auto ${mode === "widget" ? "max-w-xl" : "max-w-6xl"}`}>
+            <div className="flex items-center justify-between mb-4" style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+              <div className="flex items-center gap-3" style={{display:"flex",alignItems:"center",gap:12}}>
+                <ContractorAvatar size={48} />
+                <div>
+                  <div className="text-xl font-bold" style={{fontSize:20,fontWeight:700}}>{t.title}</div>
+                  <div className="text-sm text-slate-500" style={{fontSize:12,color:"#64748b"}}>Cowansville · Sherbrooke · Granby · Québec</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2" style={{display:"flex",alignItems:"center",gap:8}}>
+                <button onClick={() => setLang((l) => (l === "fr" ? "en" : "fr"))} className="px-3 py-2 rounded-xl" style={{padding:"6px 10px",borderRadius:12,background:"#fff",border:"1px solid #e2e8f0"}}>
+                  {lang === "fr" ? "FR" : "EN"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid" style={{display:"grid",gridTemplateColumns:"1fr",gap:24}}>
+              <div className="bg-white" style={{border:"1px solid #e2e8f0", borderRadius:16, boxShadow:"0 1px 2px rgba(0,0,0,0.03)", overflow:"hidden", display:"flex", flexDirection:"column", minHeight:560}}>
+                <div className="flex items-center gap-2" style={{display:"flex",alignItems:"center",gap:8,padding:12, borderBottom:"1px solid #e2e8f0", background:"#f8fafc"}}>
+                  <ContractorAvatar size={28} />
+                  <div className="text-sm" style={{fontWeight:600}}>{lang === "fr" ? "Conseiller virtuel" : "Virtual advisor"}</div>
+                </div>
+                <div className="flex-1" style={{padding:16, overflow:"auto"}}>
+                  {messages.map((m, i) => (
+                    <div key={i} style={{display:"flex", marginBottom:8, justifyContent: m.from === "bot" ? "flex-start" : "flex-end"}}>
+                      {m.from === "bot" && <ContractorAvatar size={24} />}
+                      <div style={{maxWidth:"85%", borderRadius:16, padding:"8px 12px", whiteSpace:"pre-wrap", lineHeight:1.5, marginLeft: m.from==="bot" ? 8 : 0, background: m.from==="bot" ? "#f1f5f9" : "#2563eb", color: m.from==="bot" ? "#0f172a" : "#fff"}}>
+                        {m.text}
+                      </div>
+                    </div>
+                  ))}
+                  <div ref={chatEndRef} />
+                </div>
+                <div style={{padding:12, borderTop:"1px solid #e2e8f0"}}>
+                  <div style={{display:"flex", flexWrap:"wrap", gap:8, marginBottom:8}}>
+                    {(t.quick).map((q) => (
+                      <button key={q.k} onClick={() => setInput(q.t)} style={{fontSize:12, padding:"4px 8px", borderRadius:999, background:"#f1f5f9", border:"1px solid #e2e8f0"}}>
+                        {q.t}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{display:"flex", gap:8}}>
+                    <input
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && onSend()}
+                      style={{flex:1, padding:"8px 12px", borderRadius:12, border:"1px solid #e2e8f0"}}
+                      placeholder={t.placeholder}
+                    />
+                    <button onClick={() => {
+                      const text = input.trim();
+                      if (!text) return;
+                      pushUser(text);
+                      setInput("");
+                      const intent = parseIntent(text) || draft.service;
+                      const numMatch = text.match(/(\d{2,5})/);
+                      const regionMatch = Object.keys(REGION_MULTIPLIER).find((r) => text.toLowerCase().includes(r.toLowerCase()));
+                      const next = { ...draft };
+                      next.service = intent;
+                      if (intent === "reno" && numMatch) next.hours = parseInt(numMatch[1], 10);
+                      if (intent !== "reno" && numMatch) next.area = parseInt(numMatch[1], 10);
+                      if (regionMatch) next.region = regionMatch;
+                      setDraft(next);
+                      pushBot(lang === "fr"
+                        ? `Parfait. Je prépare une estimation pour « ${intent} ». Peux-tu confirmer la surface/heures et la région?`
+                        : `Great. Preparing an estimate for “${intent}”. Can you confirm area/hours and region?`
+                      );
+                    }} style={{padding:"8px 16px", borderRadius:12, background:"#2563eb", color:"#fff"}}>{lang === "fr" ? "Envoyer" : "Send"}</button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4" style={{display:"grid", gap:16}}>
+                <div className="bg-white" style={{border:"1px solid #e2e8f0", borderRadius:16, boxShadow:"0 1px 2px rgba(0,0,0,0.03)", padding:16}}>
+                  <div className="text-lg" style={{fontWeight:600, marginBottom:12}}>{t.estTitle}</div>
+                  <div className="grid" style={{display:"grid",gridTemplateColumns:"1fr 1fr", gap:12}}>
+                    <label className="text-sm">{t.service}
+                      <select style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={draft.service} onChange={(e)=>setDraft({...draft, service: e.target.value})}>
+                        <option value="roofing">Toiture</option>
+                        <option value="reno">Rénovation (horaire)</option>
+                        <option value="flooring">Plancher</option>
+                        <option value="framing">Charpente</option>
+                      </select>
+                    </label>
+                    {draft.service === "reno" ? (
+                      <label className="text-sm">{t.hours}
+                        <input type="number" min={1} style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={draft.hours} onChange={(e)=>setDraft({...draft, hours: parseInt(e.target.value || "0",10)})} />
+                      </label>
+                    ) : (
+                      <label className="text-sm">{t.area}
+                        <input type="number" min={1} style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={draft.area} onChange={(e)=>setDraft({...draft, area: parseInt(e.target.value || "0",10)})} />
+                      </label>
+                    )}
+                    <label className="text-sm">{t.quality}
+                      <select style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={draft.quality} onChange={(e)=>setDraft({...draft, quality: e.target.value})}>
+                        <option value="low">Économique</option>
+                        <option value="mid">Standard</option>
+                        <option value="high">Premium</option>
+                      </select>
+                    </label>
+                    <label className="text-sm">{t.region}
+                      <select style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={draft.region} onChange={(e)=>setDraft({...draft, region: e.target.value})}>
+                        {Object.keys(REGION_MULTIPLIER).map(r => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-sm" style={{gridColumn:"1 / -1"}}>{t.complexity}
+                      <select style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={draft.complexity} onChange={(e)=>setDraft({...draft, complexity: e.target.value})}>
+                        <option value="simple">Simple</option>
+                        <option value="standard">Standard</option>
+                        <option value="complexe">Complexe</option>
+                      </select>
+                    </label>
+                    <label className="text-sm" style={{gridColumn:"1 / -1"}}>{t.notes}
+                      <textarea style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} rows={3} value={draft.notes} onChange={(e)=>setDraft({...draft, notes: e.target.value})} />
+                    </label>
+                  </div>
+                  <div style={{display:"flex", gap:8, marginTop:12}}>
+                    <button onClick={handleCalc} style={{padding:"8px 16px", borderRadius:12, background:"#059669", color:"#fff"}}>{t.calc}</button>
+                    <button onClick={printQuote} style={{padding:"8px 16px", borderRadius:12, background:"#0f172a", color:"#fff"}}>{t.print}</button>
+                  </div>
+                  {quote && (
+                    <div style={{marginTop:16, border:"1px solid #e2e8f0", borderRadius:12, padding:12, background:"#f8fafc"}} id="printable-quote">
+                      <div style={{fontWeight:700, fontSize:22}}>{lang === "fr" ? "Devis sommaire" : "Summary quote"}</div>
+                      <div style={{display:"flex", gap:16, margin:"6px 0"}}>
+                        <div style={{flex:1}}>
+                          <span style={{display:"inline-block", padding:"4px 10px", borderRadius:999, background:"#f1f5f9", marginRight:8}}>{BASE_PRICES[draft.service].label[lang]}</span>
+                          <span style={{display:"inline-block", padding:"4px 10px", borderRadius:999, background:"#f1f5f9", marginRight:8}}>{draft.service === "reno" ? `${draft.hours} h` : `${draft.area} pi²`}</span>
+                          <span style={{display:"inline-block", padding:"4px 10px", borderRadius:999, background:"#f1f5f9", marginRight:8}}>{draft.quality}</span>
+                          <span style={{display:"inline-block", padding:"4px 10px", borderRadius:999, background:"#f1f5f9", marginRight:8}}>{draft.region}</span>
+                          <span style={{display:"inline-block", padding:"4px 10px", borderRadius:999, background:"#f1f5f9", marginRight:8}}>{draft.complexity}</span>
+                        </div>
+                      </div>
+                      {draft.notes && (<div style={{border:"1px solid #e2e8f0", borderRadius:12, padding:16, marginTop:12}}><div style={{color:"#475569"}}>{lang === "fr" ? "Notes" : "Notes"}</div><div>{draft.notes}</div></div>)}
+                      <div style={{border:"1px solid #e2e8f0", borderRadius:12, padding:16, marginTop:12}}>
+                        <div style={{display:"flex", gap:16, margin:"6px 0"}}><div style={{flex:1}}>Sous-total</div><div style={{flex:1, textAlign:"right"}}>{currency(quote.subtotal)}</div></div>
+                        <div style={{display:"flex", gap:16, margin:"6px 0"}}><div style={{flex:1}}>TPS (5%)</div><div style={{flex:1, textAlign:"right"}}>{currency(quote.tps)}</div></div>
+                        <div style={{display:"flex", gap:16, margin:"6px 0"}}><div style={{flex:1}}>TVQ (9.975%)</div><div style={{flex:1, textAlign:"right"}}>{currency(quote.tvq)}</div></div>
+                        <div style={{display:"flex", gap:16, margin:"6px 0", fontWeight:700, fontSize:18}}><div style={{flex:1}}>Total estimé</div><div style={{flex:1, textAlign:"right"}}>{currency(quote.total)}</div></div>
+                      </div>
+                      <div style={{marginTop:8, color:"#475569"}}>{lang === "fr" ? "Estimation indicative, visite requise pour confirmer. Valide 7 jours." : "Indicative estimate, site visit required. Valid 7 days."}</div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white" style={{border:"1px solid #e2e8f0", borderRadius:16, boxShadow:"0 1px 2px rgba(0,0,0,0.03)", padding:16}}>
+                  <div className="text-lg" style={{fontWeight:600, marginBottom:12}}>{t.leadTitle}</div>
+                  <div className="grid" style={{display:"grid",gridTemplateColumns:"1fr 1fr", gap:12}}>
+                    <label className="text-sm">{t.name}
+                      <input style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={lead.name} onChange={(e)=>setLead({...lead, name:e.target.value})} />
+                    </label>
+                    <label className="text-sm">{t.phone}
+                      <input style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={lead.phone} onChange={(e)=>setLead({...lead, phone:e.target.value})} />
+                    </label>
+                    <label className="text-sm" style={{gridColumn:"1 / -1"}}>{t.email}
+                      <input style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={lead.email} onChange={(e)=>setLead({...lead, email:e.target.value})} />
+                    </label>
+                    <label className="text-sm" style={{gridColumn:"1 / -1"}}>{t.address}
+                      <input style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={lead.address} onChange={(e)=>setLead({...lead, address:e.target.value})} />
+                    </label>
+                    <label className="text-sm" style={{gridColumn:"1 / -1"}}>{t.photos}
+                      <input style={{width:"100%", marginTop:4, padding:"8px 12px", border:"1px solid #e2e8f0", borderRadius:12}} value={lead.photos} onChange={(e)=>setLead({...lead, photos:e.target.value})} placeholder="https://drive…" />
+                    </label>
+                  </div>
+                  <div style={{display:"flex", flexWrap:"wrap", gap:8, marginTop:12}}>
+                    <button onClick={()=>alert(lang==='fr' ? 'Devis envoyé (simulation). Branche un email/CRM pour le vrai envoi.' : 'Quote sent (demo). Connect email/CRM for real sending.')} style={{padding:"8px 16px", borderRadius:12, background:"#d97706", color:"#fff"}}>{t.saveLead}</button>
+                    <button onClick={printQuote} style={{padding:"8px 16px", borderRadius:12, background:"#0f172a", color:"#fff"}}>{t.print}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(React.createElement(ContractorBot, { mode: "full" }));
+  </script>
+</body>
+</html>
